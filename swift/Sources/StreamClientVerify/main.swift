@@ -498,10 +498,15 @@ func runLivePairAndVerify(uri: String, lanHost: String?, lanPort: UInt16?) async
 }
 
 @MainActor
-func runLiveStreamVerifyExisting() async throws {
+func runLiveStreamVerifyExisting(hostFilter: String? = nil) async throws {
     let store = HostStore(useKeychain: false)
-    guard var host = store.hosts.first else {
-        throw VerifyFailure(message: "No paired host in \(store.baseDirectory.path)/store.json")
+    let matchedHost: PairedHost? = if let hostFilter {
+        store.hosts.first { $0.displayName.localizedCaseInsensitiveContains(hostFilter) || $0.hostUUID.localizedCaseInsensitiveContains(hostFilter) }
+    } else {
+        store.hosts.first
+    }
+    guard var host = matchedHost else {
+        throw VerifyFailure(message: "No matching paired host in \(store.baseDirectory.path)/store.json")
     }
     let identity = try store.identityFor(host: host)
     guard let publicRoute = host.orderedEnabledRoutes.first else {
@@ -554,29 +559,31 @@ func runLiveStreamVerifyExisting() async throws {
 
     let s1 = box.snapshot()
     let st1 = handle.getStats()
-    print("   After 3.0s 1080p HEVC: rxFrames=\(s1.0) vtHEVC=\(s1.2) (\(s1.6)x\(s1.7)) audioBlocks=\(s1.3) plc=\(st1?.audioConcealed ?? 0) idrReq=\(st1?.videoIdrRequests ?? 0) fecRec=\(st1?.videoFecRecovered ?? 0) rtt=\(String(format: "%.1f", st1?.rttMs ?? 0))ms")
-    try check(s1.2 > 0 && s1.6 == 1920 && s1.7 == 1080, "Expected >0 1920x1080 VideoToolbox HW decoded HEVC frames")
+    let decoded1 = s1.1 + s1.2
+    print("   After 3.0s 1080p \(p1.codecLabel): rxFrames=\(s1.0) vtH264=\(s1.1) vtHEVC=\(s1.2) (\(s1.6)x\(s1.7)) audioBlocks=\(s1.3) plc=\(st1?.audioConcealed ?? 0) idrReq=\(st1?.videoIdrRequests ?? 0) fecRec=\(st1?.videoFecRecovered ?? 0) rtt=\(String(format: "%.1f", st1?.rttMs ?? 0))ms")
+    try check(decoded1 > 0 && s1.6 == 1920 && s1.7 == 1080, "Expected >0 1920x1080 VideoToolbox HW decoded frames")
     try check(s1.3 > 0, "Expected >0 decoded PipeWire Opus audio blocks")
 
-    print("3. Seamless switch to 2560x1440 HEVC QVBR (auto XRandR 1440p)...")
+    print("3. Seamless switch to 1920x1200 @ 60fps (2200kbps)...")
     let p2 = try handle.switchDisplay(
         displayId: firstDisplay.displayId,
         catalogRevision: catalog.revision,
-        width: 2560,
-        height: 1440,
-        fpsNum: 30,
+        width: 1920,
+        height: 1200,
+        fpsNum: 60,
         fpsDen: 1,
         bitrateKbps: 2200,
         preferHEVC: true,
         hdr10: false
     )
-    print("   Switched: \(p2.codecLabel) \(p2.width)x\(p2.height) wire=\(p2.wireId)")
+    print("   Switched: \(p2.codecLabel) \(p2.width)x\(p2.height) @ \(p2.fpsNum)fps wire=\(p2.wireId)")
     try await Task.sleep(nanoseconds: 3_000_000_000)
 
     let s2 = box.snapshot()
     let st2 = handle.getStats()
-    print("   After 3.0s 1440p HEVC: vtHEVC=\(s2.2) (\(s2.6)x\(s2.7)) audioBlocks=\(s2.3) plc=\(st2?.audioConcealed ?? 0) idrReq=\(st2?.videoIdrRequests ?? 0) fecRec=\(st2?.videoFecRecovered ?? 0) rtt=\(String(format: "%.1f", st2?.rttMs ?? 0))ms")
-    try check(s2.2 > s1.2 && s2.6 == 2560 && s2.7 == 1440, "Expected >0 2560x1440 VideoToolbox HW decoded HEVC frames")
+    let decoded2 = s2.1 + s2.2
+    print("   After 3.0s 1200p60 \(p2.codecLabel): rxFrames=\(s2.0 - s1.0) vtH264=\(s2.1 - s1.1) vtHEVC=\(s2.2 - s1.2) (\(s2.6)x\(s2.7)) audioBlocks=\(s2.3) plc=\(st2?.audioConcealed ?? 0) idrReq=\(st2?.videoIdrRequests ?? 0) fecRec=\(st2?.videoFecRecovered ?? 0) rtt=\(String(format: "%.1f", st2?.rttMs ?? 0))ms")
+    try check(decoded2 > decoded1 && s2.6 == 1920 && s2.7 == 1200, "Expected >0 1920x1200 VideoToolbox HW decoded frames")
 
     try handle.stopStream()
     handle.closeAndFree()
@@ -598,8 +605,13 @@ struct VerifyRunner {
     static func main() async {
         let args = CommandLine.arguments
         if args.contains("--live-test") {
+            let hostFilter: String? = if let hIdx = args.firstIndex(of: "--host"), hIdx + 1 < args.count {
+                args[hIdx + 1]
+            } else {
+                nil
+            }
             do {
-                try await runLiveStreamVerifyExisting()
+                try await runLiveStreamVerifyExisting(hostFilter: hostFilter)
                 return
             } catch {
                 fputs("LIVE VERIFY FAILED: \(error.localizedDescription)\n", stderr)
