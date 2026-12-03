@@ -37,6 +37,10 @@ public final class InputController {
     private(set) public var heldButtons: Set<UInt8> = []
     private(set) public var currentModifiers: UInt8 = 0
     private var lastPointerNorm: (UInt16, UInt16) = (0, 0)
+    private var lastPointerSendTime: CFAbsoluteTime = 0
+    private var pendingPointerNorm: (UInt16, UInt16)?
+    private var pointerFlushWork: DispatchWorkItem?
+    private let pointerSendInterval: CFTimeInterval = 1.0 / 60.0
 
     // Sub-unit accumulators for precise trackpad scrolling
     private var scrollAccumV: Double = 0
@@ -204,25 +208,32 @@ public final class InputController {
         case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
             lastPointerNorm = normalizedPoint
             onPointerPredicted?(normalizedPoint.0, normalizedPoint.1)
-            sink?.sendPointerMove(x: normalizedPoint.0, y: normalizedPoint.1)
+            sendPointerMoveCoalesced(normalizedPoint)
         case .leftMouseDown:
+            flushPendingPointerMove()
             sendButton(1, pressed: true, at: normalizedPoint)
         case .leftMouseUp:
+            flushPendingPointerMove()
             sendButton(1, pressed: false, at: normalizedPoint)
         case .rightMouseDown:
+            flushPendingPointerMove()
             // CRITICAL protocol remap: macOS right=1 -> protocol Right=3!
             sendButton(3, pressed: true, at: normalizedPoint)
         case .rightMouseUp:
+            flushPendingPointerMove()
             sendButton(3, pressed: false, at: normalizedPoint)
         case .otherMouseDown:
+            flushPendingPointerMove()
             if let protoBtn = Self.mapOtherMouseButton(event.buttonNumber) {
                 sendButton(protoBtn, pressed: true, at: normalizedPoint)
             }
         case .otherMouseUp:
+            flushPendingPointerMove()
             if let protoBtn = Self.mapOtherMouseButton(event.buttonNumber) {
                 sendButton(protoBtn, pressed: false, at: normalizedPoint)
             }
         case .scrollWheel:
+            flushPendingPointerMove()
             handleScroll(
                 deltaY: Double(event.scrollingDeltaY),
                 deltaX: Double(event.scrollingDeltaX),
@@ -232,6 +243,40 @@ public final class InputController {
             )
         default:
             break
+        }
+    }
+
+    private func sendPointerMoveCoalesced(_ point: (UInt16, UInt16)) {
+        let now = CFAbsoluteTimeGetCurrent()
+        let elapsed = now - lastPointerSendTime
+        if elapsed >= pointerSendInterval {
+            pointerFlushWork?.cancel()
+            pointerFlushWork = nil
+            pendingPointerNorm = nil
+            lastPointerSendTime = now
+            sink?.sendPointerMove(x: point.0, y: point.1)
+            return
+        }
+        pendingPointerNorm = point
+        if pointerFlushWork == nil {
+            let delay = max(0.001, pointerSendInterval - elapsed)
+            let work = DispatchWorkItem { [weak self] in
+                Task { @MainActor [weak self] in
+                    self?.flushPendingPointerMove()
+                }
+            }
+            pointerFlushWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        }
+    }
+
+    private func flushPendingPointerMove() {
+        pointerFlushWork?.cancel()
+        pointerFlushWork = nil
+        if let pt = pendingPointerNorm {
+            pendingPointerNorm = nil
+            lastPointerSendTime = CFAbsoluteTimeGetCurrent()
+            sink?.sendPointerMove(x: pt.0, y: pt.1)
         }
     }
 

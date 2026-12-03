@@ -279,7 +279,11 @@ public final class VideoToolboxDecoder: @unchecked Sendable {
             flags: [],
             infoFlagsOut: &infoFlags
         ) { [weak self] status, _, imageBuffer, _, _ in
-            guard let self, status == noErr, let imageBuffer else { return }
+            guard let self else { return }
+            guard status == noErr, let imageBuffer else {
+                self.onRequestIDR?()
+                return
+            }
             let out = DecodedFrameOutput(
                 frameId: frameId,
                 pixelBuffer: imageBuffer,

@@ -94,8 +94,15 @@ impl VideoPipeline {
                 for frame in output.frames.into_iter().flatten() {
                     let id = frame.id();
                     let is_key = frame.is_key();
+                    if self.awaiting_idr && !is_key {
+                        // Drop inter-frames while awaiting a clean IDR keyframe and keep retrying
+                        // at IDR_RETRY_COOLDOWN until a keyframe arrives.
+                        step.request_idr |= self.should_send_idr();
+                        continue;
+                    }
                     if self.highest_complete != 0 && id > self.highest_complete + 1 && !is_key {
-                        // Frame ID gap detected; ask host for an IDR.
+                        // Frame ID gap detected; enter awaiting_idr and ask host for an IDR.
+                        self.awaiting_idr = true;
                         step.request_idr |= self.should_send_idr();
                         continue;
                     }
