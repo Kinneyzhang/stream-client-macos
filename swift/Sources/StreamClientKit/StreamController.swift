@@ -52,7 +52,7 @@ public final class StreamSessionController: ObservableObject, InputTransportSink
         }
 
         decoder.onDecodedFrame = { [weak self] frame in
-            Task { @MainActor [weak self] in
+            DispatchQueue.main.async { [weak self] in
                 self?.videoView.presentFrame(frame)
             }
         }

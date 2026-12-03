@@ -3,9 +3,24 @@ import CoreVideo
 import Metal
 import QuartzCore
 
+@MainActor
+private final class DisplayLinkProxy: NSObject {
+    weak var owner: MetalVideoView?
+
+    @objc func tick(_ link: CADisplayLink) {
+        guard let owner else {
+            link.invalidate()
+            return
+        }
+        owner.displayLinkTick(link)
+    }
+}
+
 /// Metal-backed NSView that renders zero-copy VideoToolbox CVPixelBuffers
 /// (8-bit NV12 BT.709 limited SDR and 10-bit P010 BT.2020/PQ limited HDR10 with macOS EDR)
 /// plus the separate protocol cursor bitmap (0x0334 premultiplied BGRA) with 120 ms local prediction.
+/// Rendering is coalesced onto a display-synced CADisplayLink so high-frequency pointer moves
+/// and incoming frames trigger at most one CAMetalLayer drawable acquire per VSync.
 @MainActor
 public final class MetalVideoView: NSView {
     private static let shaderSource = """
@@ -154,6 +169,11 @@ public final class MetalVideoView: NSView {
     public var onViewSizeChanged: ((CGSize, CGFloat) -> Void)?
     private var trackingArea: NSTrackingArea?
 
+    private var displayLink: CADisplayLink?
+    private let displayLinkProxy = DisplayLinkProxy()
+    private var needsRender: Bool = false
+    private var idleTicks: Int = 0
+
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
@@ -182,7 +202,9 @@ public final class MetalVideoView: NSView {
 
         metalLayer.device = dev
         metalLayer.framebufferOnly = true
-        metalLayer.displaySyncEnabled = false
+        metalLayer.maximumDrawableCount = 3
+        metalLayer.displaySyncEnabled = true
+        metalLayer.presentsWithTransaction = false
         configureLayer(isHDR10: false)
 
         guard let library = try? dev.makeLibrary(source: Self.shaderSource, options: nil),
@@ -235,6 +257,42 @@ public final class MetalVideoView: NSView {
         }
     }
 
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        displayLink?.invalidate()
+        displayLink = nil
+        guard window != nil else { return }
+        displayLinkProxy.owner = self
+        let link = displayLink(target: displayLinkProxy, selector: #selector(DisplayLinkProxy.tick(_:)))
+        link.isPaused = true
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+        if lastFrame != nil {
+            scheduleRender()
+        }
+    }
+
+    private func scheduleRender() {
+        needsRender = true
+        idleTicks = 0
+        if let link = displayLink, link.isPaused {
+            link.isPaused = false
+        }
+    }
+
+    fileprivate func displayLinkTick(_ link: CADisplayLink) {
+        if needsRender {
+            needsRender = false
+            idleTicks = 0
+            renderCurrentFrame()
+        } else {
+            idleTicks += 1
+            if idleTicks >= 16 {
+                link.isPaused = true
+            }
+        }
+    }
+
     public override func layout() {
         super.layout()
         updateDrawableSize()
@@ -252,7 +310,7 @@ public final class MetalVideoView: NSView {
         if metalLayer.drawableSize != pixelSize {
             metalLayer.drawableSize = pixelSize
             onViewSizeChanged?(bounds.size, scale)
-            renderCurrentFrame()
+            scheduleRender()
         }
     }
 
@@ -269,7 +327,7 @@ public final class MetalVideoView: NSView {
         trackingArea = area
     }
 
-    /// Presents a newly decoded VideoToolbox frame immediately on the Metal layer.
+    /// Queues a newly decoded VideoToolbox frame for presentation on the next display VSync.
     public func presentFrame(_ frame: DecodedFrameOutput) {
         lastFrame = frame
         videoWidth = CVPixelBufferGetWidth(frame.pixelBuffer)
@@ -277,7 +335,7 @@ public final class MetalVideoView: NSView {
         if frame.isHDR10 != currentIsHDR10 {
             configureLayer(isHDR10: frame.isHDR10)
         }
-        renderCurrentFrame()
+        scheduleRender()
     }
 
     /// Updates remote cursor position and optional premultiplied BGRA bitmap from 0x0334.
@@ -322,7 +380,7 @@ public final class MetalVideoView: NSView {
             }
             updateSystemCursorVisibility()
         }
-        renderCurrentFrame()
+        scheduleRender()
     }
 
     /// Records local mouse prediction (valid for 120 ms until host cursor echoes within 1.5 px).
@@ -331,7 +389,7 @@ public final class MetalVideoView: NSView {
         predictedNormY = Double(normY) / 65535.0
         predictedTimestamp = CFAbsoluteTimeGetCurrent()
         if cursorVisible {
-            renderCurrentFrame()
+            scheduleRender()
         }
     }
 
@@ -469,6 +527,7 @@ public final class MetalVideoView: NSView {
         enc.endEncoding()
         cmdBuf.present(drawable)
         cmdBuf.commit()
+        CVMetalTextureCacheFlush(cache, 0)
     }
 
     // Forward all AppKit input events cleanly to InputController.
