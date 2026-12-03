@@ -1,0 +1,6 @@
+/build/
+/rust/target/
+/swift/.build/
+/swift/.swiftpm/
+.DS_Store
+*.xcuserstate

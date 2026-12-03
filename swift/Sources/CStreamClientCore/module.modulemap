@@ -1,0 +1,4 @@
+module CStreamClientCore {
+    header "include/stream_client_core.h"
+    export *
+}
