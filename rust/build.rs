@@ -9,6 +9,7 @@ fn main() {
         Some(PathBuf::from("/opt/homebrew/opt/opus/lib")),
         Some(PathBuf::from("/usr/local/opt/opus/lib")),
         Some(PathBuf::from("/opt/homebrew/lib")),
+        Some(PathBuf::from("/usr/local/lib")),
     ];
 
     for dir in candidate_dirs.into_iter().flatten() {
@@ -22,5 +23,6 @@ fn main() {
 
     // Fallback to dynamic opus if static archive is unavailable.
     println!("cargo:rustc-link-search=native=/opt/homebrew/lib");
+    println!("cargo:rustc-link-search=native=/usr/local/lib");
     println!("cargo:rustc-link-lib=dylib=opus");
 }

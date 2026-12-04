@@ -878,7 +878,7 @@ dependencies = [
 [[package]]
 name = "stream-wire"
 version = "0.1.0"
-source = "git+https://github.com/0WD0/stream-wire?rev=527f1353d6965271c166dcf88aa92548135b8b69#527f1353d6965271c166dcf88aa92548135b8b69"
+source = "git+https://github.com/gegenbild/stream-wire?rev=527f1353d6965271c166dcf88aa92548135b8b69#527f1353d6965271c166dcf88aa92548135b8b69"
 
 [[package]]
 name = "subtle"

@@ -2,6 +2,7 @@
 name = "stream-client-core"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 publish = false
 
 [lib]
@@ -13,7 +14,7 @@ default = []
 mock-host = ["dep:rcgen"]
 
 [dependencies]
-stream-wire = { git = "https://github.com/0WD0/stream-wire", rev = "527f1353d6965271c166dcf88aa92548135b8b69" }
+stream-wire = { git = "https://github.com/gegenbild/stream-wire", rev = "527f1353d6965271c166dcf88aa92548135b8b69" }
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net", "macros"] }

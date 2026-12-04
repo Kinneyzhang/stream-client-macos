@@ -12,6 +12,26 @@ let selectedRustLibDir: String = {
     return rustDebugLibDir
 }()
 
+let opusLinkerFlags: [String] = {
+    var candidates: [String] = []
+    if let envDir = ProcessInfo.processInfo.environment["OPUS_LIB_DIR"], !envDir.isEmpty {
+        candidates.append(envDir)
+    }
+    candidates.append(contentsOf: [
+        "/opt/homebrew/opt/opus/lib",
+        "/usr/local/opt/opus/lib",
+        "/opt/homebrew/lib",
+        "/usr/local/lib",
+    ])
+    for dir in candidates {
+        let staticLib = dir + "/libopus.a"
+        if FileManager.default.fileExists(atPath: staticLib) {
+            return [staticLib]
+        }
+    }
+    return ["-L/opt/homebrew/lib", "-L/usr/local/lib", "-lopus"]
+}()
+
 let package = Package(
     name: "StreamClient",
     platforms: [
@@ -33,7 +53,7 @@ let package = Package(
             path: "Sources/StreamClientKit",
             linkerSettings: [
                 .unsafeFlags(["\(selectedRustLibDir)/libstream_client_core.a"]),
-                .unsafeFlags(["/opt/homebrew/opt/opus/lib/libopus.a"]),
+                .unsafeFlags(opusLinkerFlags),
                 .linkedFramework("AppKit"),
                 .linkedFramework("SwiftUI"),
                 .linkedFramework("Metal"),
